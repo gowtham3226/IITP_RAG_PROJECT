@@ -9,7 +9,9 @@ from langchain_google_genai import (
 )
 from langchain_openai import ChatOpenAI, OpenAIEmbeddings
 
-import config
+from . import config
+
+ANSWER_MAX_OUTPUT_TOKENS = 220
 
 
 def require_api_key(provider: str) -> str:
@@ -80,12 +82,15 @@ def create_chat_model(
             model=model_name,
             temperature=temperature,
             api_key=api_key,
+            max_tokens=ANSWER_MAX_OUTPUT_TOKENS,
         )
     if provider == "gemini":
         return ChatGoogleGenerativeAI(
             model=model_name,
             temperature=temperature,
             google_api_key=api_key,
+            retries=0,
+            max_output_tokens=ANSWER_MAX_OUTPUT_TOKENS,
         )
     raise ValueError("Provider must be 'openai' or 'gemini'.")
 

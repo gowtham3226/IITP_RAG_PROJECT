@@ -1,9 +1,13 @@
 #virtual environments
 
 .venv
+.env
+vector_store/
+data/uploads/
 
 #Python-generated files
 __pycache__/
+.pytest_cache/
 *.py[oc]
 build/
 dist/

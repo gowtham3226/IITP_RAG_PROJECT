@@ -6,9 +6,6 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 
-load_dotenv()
-
-
 def _read_int(name: str, default: int) -> int:
     """Read an integer environment variable with a beginner-friendly error.
 
@@ -41,7 +38,9 @@ def _read_float(name: str, default: float) -> float:
         raise ValueError(f"{name} must be a number.") from error
 
 
-BASE_DIR = Path(__file__).resolve().parent
+BASE_DIR = Path(__file__).resolve().parent.parent
+load_dotenv(BASE_DIR / ".env")
+
 DATA_DIR = BASE_DIR / "data"
 VECTOR_STORE_DIR = BASE_DIR / "vector_store"
 
