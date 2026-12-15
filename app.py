@@ -270,6 +270,18 @@ if question:
                     chat_history=st.session_state["messages"][:-1],
                 )
             st.markdown(result["answer"])
+            if result.get("sources"):
+                with st.expander("View retrieved sources", expanded=False):
+                    st.caption(f"Search query: {result.get('rewritten_query', question)}")
+                    for source in result["sources"]:
+                        location = source["source"]
+                        if source.get("page"):
+                            location += f" · page {source['page']}"
+                        if source.get("section"):
+                            location += f" · {source['section']}"
+                        st.markdown(f"**{location}**")
+                        st.write(source["preview"])
+                        st.caption(f"Reranking relevance: {source['score']:.3f}")
             st.session_state["messages"].append(
                 {
                     "role": "assistant",
