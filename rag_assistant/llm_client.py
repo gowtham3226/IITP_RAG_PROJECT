@@ -11,7 +11,7 @@ from langchain_openai import ChatOpenAI, OpenAIEmbeddings
 
 from . import config
 
-ANSWER_MAX_OUTPUT_TOKENS = 220
+ANSWER_MAX_OUTPUT_TOKENS = 1024
 
 
 def require_api_key(provider: str) -> str:
