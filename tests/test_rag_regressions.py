@@ -8,10 +8,25 @@ from unittest.mock import Mock, patch
 
 from langchain_core.documents import Document
 
+from rag_assistant.llm_client import ANSWER_MAX_OUTPUT_TOKENS, create_chat_model
 from rag_assistant.rag_pipeline import RAGPipeline
 
 
 class RAGRegressionTests(unittest.TestCase):
+    @patch("rag_assistant.llm_client.require_api_key", return_value="test-key")
+    @patch("rag_assistant.llm_client.ChatGoogleGenerativeAI")
+    def test_gemini_25_has_visible_answer_budget_and_no_thinking_budget(
+        self,
+        chat_model_factory: Mock,
+        _require_api_key: Mock,
+    ) -> None:
+        create_chat_model("gemini", "gemini-2.5-flash", 0.0)
+
+        options = chat_model_factory.call_args.kwargs
+        self.assertEqual(options["max_output_tokens"], ANSWER_MAX_OUTPUT_TOKENS)
+        self.assertEqual(options["max_output_tokens"], 1024)
+        self.assertEqual(options["thinking_budget"], 0)
+
     def test_source_manifest_detects_same_filename_content_changes(self) -> None:
         with TemporaryDirectory() as temporary_directory:
             data_dir = Path(temporary_directory)
