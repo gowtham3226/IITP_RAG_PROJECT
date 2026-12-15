@@ -602,9 +602,12 @@ class RAGPipeline:
                 HumanMessage(content=user_prompt),
             ]
         )
+        response_metadata = getattr(response, "response_metadata", None) or {}
         finish_reason = str(
-            getattr(response, "response_metadata", {}).get("finish_reason", "")
-        ).strip().lower()
+            response_metadata.get("finish_reason")
+            or response_metadata.get("finishReason")
+            or ""
+        ).strip().lower().rsplit(".", 1)[-1]
         if finish_reason in {"max_tokens", "max_output_tokens", "length"}:
             raise RuntimeError(
                 "The model stopped at its output-token limit. Increase the model "
