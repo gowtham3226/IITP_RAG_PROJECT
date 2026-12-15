@@ -3,7 +3,7 @@
 .venv
 .env
 vector_store/
-data/uploads/
+
 
 #Python-generated files
 __pycache__/

@@ -49,6 +49,10 @@ class DocumentLoadingTests(unittest.TestCase):
                 "Employees receive paid annual leave.",
                 encoding="utf-8",
             )
+            (nested_dir / "annual_test_question_bank.txt").write_text(
+                "Expected answer: leave information.",
+                encoding="utf-8",
+            )
 
             documents = load_documents(data_dir)
 
@@ -108,6 +112,79 @@ class RetrievalTests(unittest.TestCase):
         ]
         self.pipeline.vector_store = Mock()
 
+    def test_self_contained_question_is_not_rewritten_from_chat_history(self) -> None:
+        question = (
+            "How many annual leave days does a full-time employee receive, "
+            "and what is the carry-forward limit?"
+        )
+        self.pipeline.chat_model = Mock()
+
+        rewritten = self.pipeline.rewrite_query(
+            question,
+            [{"role": "assistant", "content": "Previous answer."}],
+        )
+
+        self.assertEqual(rewritten, question)
+        self.pipeline.chat_model.invoke.assert_not_called()
+
+    def test_follow_up_rewrite_extracts_structured_text_content(self) -> None:
+        self.pipeline.chat_model = Mock()
+        self.pipeline.chat_model.invoke.return_value = Mock(
+            content=[
+                {"type": "text", "text": "When must carried-forward leave be used?"}
+            ]
+        )
+
+        rewritten = self.pipeline.rewrite_query(
+            "By when must I use those days?",
+            [{"role": "user", "content": "What is the carry-forward limit?"}],
+        )
+
+        self.assertEqual(
+            rewritten,
+            "When must carried-forward leave be used?",
+        )
+
+    def test_existing_index_rebuilds_when_its_sources_are_no_longer_indexable(
+        self,
+    ) -> None:
+        with TemporaryDirectory() as temporary_directory:
+            data_dir = Path(temporary_directory) / "data"
+            upload_dir = data_dir / "uploads"
+            upload_dir.mkdir(parents=True)
+            (upload_dir / "policy.pdf").write_bytes(b"policy")
+
+            index_dir = Path(temporary_directory) / "index"
+            index_dir.mkdir()
+            (index_dir / "index.faiss").write_bytes(b"index")
+            (index_dir / "index.pkl").write_bytes(b"metadata")
+
+            indexed_document = Document(
+                page_content="Evaluation answer key.",
+                metadata={
+                    "source": "uploads/annual_test_question_bank.txt",
+                    "chunk_id": 1,
+                },
+            )
+            index = Mock()
+            index.index_to_docstore_id = {"chunk-1": "document-1"}
+            index.docstore.search.return_value = indexed_document
+            self.pipeline.embeddings = Mock()
+            self.pipeline._store_path = Mock(return_value=index_dir)
+            self.pipeline.build_vector_store = Mock(return_value=4)
+
+            with (
+                patch("rag_assistant.rag_pipeline.config.DATA_DIR", data_dir),
+                patch(
+                    "rag_assistant.rag_pipeline.FAISS.load_local",
+                    return_value=index,
+                ),
+            ):
+                status = self.pipeline.load_or_build_vector_store()
+
+        self.pipeline.build_vector_store.assert_called_once_with()
+        self.assertIn("Rebuilt the vector store", status)
+
     def test_keyword_match_is_included_and_reranked_ahead_of_dense_mismatch(self) -> None:
         self.pipeline.vector_store.similarity_search_with_score.return_value = [
             (self.pipeline.documents[1], 0.5),
@@ -119,6 +196,37 @@ class RetrievalTests(unittest.TestCase):
         self.assertEqual(results[0][0].metadata["source"], "policies.pdf")
         self.assertGreaterEqual(results[0][1], 0.35)
         self.pipeline.vector_store.similarity_search_with_score.assert_called_once()
+
+    def test_multi_part_query_keeps_evidence_for_each_question_facet(self) -> None:
+        question = (
+            "How many annual leave days does a full-time employee receive, "
+            "and what is the carry-forward limit?"
+        )
+        faq = Document(
+            page_content="Full-time employees receive 18 days of annual leave.",
+            metadata={"source": "uploads/07_Company_FAQ.txt", "chunk_id": 1},
+        )
+        policy = Document(
+            page_content=(
+                "Full-time employees receive 18 days of paid annual leave, "
+                "credited at 1.5 days per completed month. A maximum of 5 "
+                "unused annual leave days may be carried forward and must be "
+                "used by 31 March. Sick and casual leave cannot be carried forward."
+            ),
+            metadata={"source": "uploads/02_Leave_Policy.pdf", "page": 1, "chunk_id": 2},
+        )
+        self.pipeline.documents = [faq, policy]
+        self.pipeline.top_k = 2
+        self.pipeline.vector_store.similarity_search_with_score.return_value = [
+            (faq, 0.02),
+            (policy, 0.8),
+        ]
+
+        results = self.pipeline.retrieve_documents(question)
+
+        result_sources = [document.metadata["source"] for document, _ in results]
+        self.assertIn("uploads/02_Leave_Policy.pdf", result_sources)
+        self.assertEqual(self.pipeline._best_source(results, question), "uploads/02_Leave_Policy.pdf")
 
     def test_unrelated_query_is_rejected_by_relevance_threshold(self) -> None:
         self.pipeline.vector_store.similarity_search_with_score.return_value = [
@@ -142,18 +250,57 @@ class RetrievalTests(unittest.TestCase):
         self.assertEqual(result["sources"], [])
         self.pipeline.chat_model.invoke.assert_not_called()
 
+    def test_answer_includes_only_the_top_source_filename(self) -> None:
+        question = (
+            "How many annual leave days does a full-time employee receive, "
+            "and what is the carry-forward limit?"
+        )
+        faq = Document(
+            page_content="Full-time employees receive 18 days of annual leave.",
+            metadata={"source": "uploads/07_Company_FAQ.txt", "chunk_id": 1},
+        )
+        policy = Document(
+            page_content=(
+                "Full-time employees receive 18 days of annual leave, credited "
+                "at 1.5 days per month. A maximum of 5 annual leave days can "
+                "carry forward and must be used by 31 March. Sick and casual "
+                "leave cannot be carried forward."
+            ),
+            metadata={"source": "uploads/02_Leave_Policy.pdf", "page": 1, "chunk_id": 2},
+        )
+        self.pipeline.rewrite_query = Mock(return_value=question)
+        self.pipeline.retrieve_documents = Mock(
+            return_value=[(faq, 0.95), (policy, 0.8)]
+        )
+        self.pipeline.generate_answer = Mock(
+            return_value="Full-time employees receive 18 days of annual leave."
+        )
+
+        result = self.pipeline.ask(question)
+
+        self.assertEqual(
+            result["answer"],
+            "Full-time employees receive 18 days of annual leave.\n\n"
+            "Source: 02_Leave_Policy.pdf",
+        )
+        context = self.pipeline.generate_answer.call_args.args[1]
+        self.assertTrue(context.startswith("[Source: uploads/02_Leave_Policy.pdf"))
+
     def test_answer_generation_reads_langchain_message_content(self) -> None:
         self.pipeline.chat_model = Mock()
         self.pipeline.chat_model.invoke.return_value = Mock(
-            content="Employees receive 20 days of annual leave. [policies.pdf]"
+            content="At NovaTech Solutions, employees receive 20 days of leave."
         )
 
         answer = self.pipeline.generate_answer("How much leave?", "Policy text.")
 
-        self.assertEqual(
-            answer,
-            "Employees receive 20 days of annual leave. [policies.pdf]",
-        )
+        self.assertEqual(answer, "At the company, employees receive 20 days of leave.")
+        system_message = self.pipeline.chat_model.invoke.call_args.args[0][0]
+        self.assertIn("Do not mention", system_message.content)
+        self.assertIn("organization name", system_message.content)
+        self.assertIn("answer every part of the question", system_message.content)
+        self.assertIn("bullet list", system_message.content)
+        self.assertIn("combine evidence needed", system_message.content)
 
     def test_answer_generation_extracts_text_and_ignores_non_text_blocks(self) -> None:
         self.pipeline.chat_model = Mock()

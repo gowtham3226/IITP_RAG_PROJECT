@@ -10,6 +10,7 @@ from rag_assistant.document_processor import discover_documents
 from rag_assistant.error_guidance import get_quota_error_guidance
 from rag_assistant.llm_client import get_default_model
 from rag_assistant.rag_pipeline import RAGPipeline
+from rag_assistant.uploads import save_uploaded_files
 
 
 st.set_page_config(page_title="CORTEX | Enterprise Knowledge Engine", page_icon="🧠")
@@ -75,26 +76,6 @@ def show_error(message: str, guidance: str, error: Exception) -> None:
         st.code(f"{type(error).__name__}: {error}")
 
 
-def display_sources(sources: list[dict[str, Any]]) -> None:
-    """Display cited source cards with location and a passage preview."""
-    if not sources:
-        return
-    with st.expander(f"Sources used ({len(sources)})", expanded=True):
-        for source in sources:
-            location = source["source"]
-            if source.get("page"):
-                location += f" · page {source['page']}"
-            if source.get("section"):
-                location += f" · section {source['section']}"
-            with st.container(border=True):
-                st.markdown(f"**{source['source']}**")
-                st.caption(
-                    f"{location} · relevance {source['score']:.3f}"
-                )
-                if source.get("preview"):
-                    st.write(source["preview"])
-
-
 @st.cache_resource(show_spinner=False)
 def get_pipeline(
     provider: str,
@@ -138,57 +119,9 @@ def rebuild_index(pipeline: RAGPipeline) -> int:
     return chunk_count
 
 
-def document_inventory(
-    pipeline: RAGPipeline,
-) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """Compare local source files with the contents and time of the FAISS index."""
-    summary = pipeline.get_index_summary()
-    indexed_at = summary["indexed_at"]
-    chunks_by_source = summary["chunks_by_source"]
-    files = discover_documents(config.DATA_DIR)
-    local_sources: set[str] = set()
-    rows: list[dict[str, Any]] = []
-
-    for file_path in files:
-        source = file_path.relative_to(config.DATA_DIR).as_posix()
-        local_sources.add(source)
-        chunk_count = chunks_by_source.get(source, 0)
-        if not chunk_count:
-            status = "Needs indexing"
-        elif indexed_at is None:
-            status = "Index time unavailable"
-        elif file_path.stat().st_mtime > indexed_at.timestamp():
-            status = "Changed · rebuild needed"
-        else:
-            status = "Indexed"
-        rows.append(
-            {
-                "source": source,
-                "status": status,
-                "chunks": chunk_count,
-            }
-        )
-
-    for source, chunk_count in chunks_by_source.items():
-        if source not in local_sources:
-            rows.append(
-                {
-                    "source": source,
-                    "status": "Source removed · rebuild needed",
-                    "chunks": chunk_count,
-                }
-            )
-
-    return rows, summary
-
-
-def queue_suggested_question(question: str) -> None:
-    """Pass a welcome-screen prompt into the normal chat submission flow."""
-    st.session_state["pending_question"] = question
-
-
 st.session_state.setdefault("messages", [])
 st.session_state.setdefault("upload_key", 0)
+st.session_state.setdefault("index_pending", False)
 
 with st.sidebar:
     document_controls = st.container()
@@ -231,7 +164,6 @@ with st.sidebar:
 
 if clear_conversation:
     st.session_state["messages"] = []
-    st.session_state.pop("pending_question", None)
     st.rerun()
 
 try:
@@ -257,52 +189,25 @@ except Exception as error:
 with document_controls:
     st.subheader("Knowledge base")
     st.session_state.setdefault("upload_key", 0)
-    uploaded_file = st.file_uploader(
-        "Add a local PDF, DOCX, or TXT",
+    uploaded_files = st.file_uploader(
+        "Add local PDF, DOCX, or TXT files",
         type=["pdf", "docx", "txt"],
+        accept_multiple_files=True,
         key=f"upload_{st.session_state['upload_key']}",
     )
-
-    upload_path: Path | None = None
-    if uploaded_file is not None:
-        upload_dir = config.DATA_DIR / "uploads"
-        upload_path = upload_dir / Path(uploaded_file.name).name
+    upload_paths: list[Path] = []
+    changed_paths: list[Path] = []
+    if uploaded_files:
         try:
-            upload_dir.mkdir(parents=True, exist_ok=True)
-            uploaded_content = uploaded_file.getvalue()
-            if (
-                not upload_path.exists()
-                or upload_path.read_bytes() != uploaded_content
-            ):
-                upload_path.write_bytes(uploaded_content)
-            st.caption("Saved locally. Index this file to make it searchable.")
-
-            if st.button("Index uploaded documents", use_container_width=True):
-                try:
-                    chunk_count = rebuild_index(pipeline)
-                    st.success(f"Indexed {chunk_count} document chunks.")
-                except Exception as error:
-                    show_error(
-                        "The document index could not be updated.",
-                        "Check that the file is a readable PDF, DOCX, or UTF-8 "
-                        "TXT file, then verify provider access and available disk space.",
-                        error,
-                    )
-
-            if st.button("Remove selected upload", use_container_width=True):
-                try:
-                    if upload_path.exists():
-                        upload_path.unlink()
-                    chunk_count = rebuild_index(pipeline)
-                    st.session_state["upload_key"] += 1
-                    st.success(f"Upload removed. Index now contains {chunk_count} chunks.")
-                    st.rerun()
-                except Exception as error:
-                    show_error(
-                        "The upload could not be removed from the knowledge base.",
-                        "Check file permissions, then retry the removal or rebuild the index.",
-                        error,
-                    )
+            upload_paths, changed_paths = save_uploaded_files(
+                (
+                    (uploaded_file.name, uploaded_file.getvalue())
+                    for uploaded_file in uploaded_files
+                ),
+                config.DATA_DIR / "uploads",
+            )
+            if changed_paths:
+                st.session_state["index_pending"] = True
         except OSError as error:
             show_error(
                 "The uploaded file could not be saved locally.",
@@ -310,94 +215,48 @@ with document_controls:
                 error,
             )
 
-    if st.button("Rebuild entire index", use_container_width=True):
+    if upload_paths and st.button(
+        "Remove selected uploads",
+        use_container_width=True,
+    ):
+        st.session_state["index_pending"] = True
+        st.session_state["upload_key"] += 1
         try:
-            chunk_count = rebuild_index(pipeline)
-            st.success(f"Index rebuilt with {chunk_count} chunks.")
-        except Exception as error:
+            for upload_path in upload_paths:
+                if upload_path.exists():
+                    upload_path.unlink()
+        except OSError as error:
             show_error(
-                "The local index could not be rebuilt.",
-                "Check your source files, provider API access, and available disk space.",
+                "The selected upload could not be removed.",
+                "Check file permissions and retry the removal.",
                 error,
             )
 
-try:
-    inventory, index_summary = document_inventory(pipeline)
-except Exception as error:
-    show_error(
-        "CORTEX could not read document-index status.",
-        "Try rebuilding the index. If the problem continues, check that the local FAISS files are available.",
-        error,
-    )
-    inventory, index_summary = [], {
-        "chunk_count": 0,
-        "chunks_by_source": {},
-        "indexed_at": None,
-    }
-
-indexed_count = sum(row["status"] == "Indexed" for row in inventory)
-pending_count = len(inventory) - indexed_count
-metric_columns = st.columns(3)
-metric_columns[0].metric("Local documents", len(inventory))
-metric_columns[1].metric("Indexed documents", indexed_count)
-metric_columns[2].metric("Indexed chunks", index_summary["chunk_count"])
-
-if pending_count:
-    st.info(
-        f"{pending_count} document(s) need indexing or rebuilding before their "
-        "latest contents are searchable."
-    )
-elif inventory:
-    indexed_at = index_summary["indexed_at"]
-    if indexed_at is not None:
-        st.caption(
-            "Knowledge base current · last indexed "
-            f"{indexed_at.strftime('%Y-%m-%d %H:%M %Z')}"
-        )
-
-with st.expander("Document library and indexing status", expanded=False):
-    if not inventory:
-        st.info("No supported documents found in data/. Add a PDF, DOCX, or TXT file.")
-    else:
-        for row in inventory:
-            columns = st.columns([4, 2, 1])
-            columns[0].write(row["source"])
-            columns[1].caption(row["status"])
-            columns[2].caption(f"{row['chunks']} chunks")
-
-if not st.session_state["messages"]:
-    st.markdown("### Ask your organization’s knowledge base")
-    st.write(
-        "CORTEX searches your local documents, then answers with evidence and "
-        "source references. Try one of these questions to get started."
-    )
-    suggestions = [
-        "How many days of paid annual leave are provided?",
-        "What are the remote-work requirements?",
-        "How should an AI incident be reported?",
-    ]
-    prompt_columns = st.columns(len(suggestions))
-    for index, (column, suggestion) in enumerate(zip(prompt_columns, suggestions)):
-        column.button(
-            suggestion,
-            key=f"suggested-question-{index}",
-            use_container_width=True,
-            on_click=queue_suggested_question,
-            args=(suggestion,),
-        )
+    if st.session_state["index_pending"]:
+        try:
+            chunk_count = rebuild_index(pipeline)
+            st.session_state["index_pending"] = False
+            if changed_paths:
+                st.success(
+                    f"Uploaded and indexed {len(changed_paths)} file(s) "
+                    f"({chunk_count} chunks)."
+                )
+            elif upload_paths:
+                st.success(
+                    f"Selected uploads removed. Index now contains {chunk_count} chunks."
+                )
+        except Exception as error:
+            show_error(
+                "The document index could not be updated.",
+                "Check that each file is readable and verify provider access and available disk space.",
+                error,
+            )
 
 for message in st.session_state["messages"]:
     with st.chat_message(message["role"]):
         st.markdown(message["content"])
-        if message["role"] == "assistant":
-            if message.get("rewritten_query"):
-                st.caption(f"Search query: {message['rewritten_query']}")
-            display_sources(message.get("sources", []))
 
 question = st.chat_input("Ask CORTEX about your documents...")
-if "pending_question" in st.session_state:
-    question = st.session_state.pop("pending_question")
-
 if question:
     st.session_state["messages"].append({"role": "user", "content": question})
     with st.chat_message("user"):
@@ -405,30 +264,16 @@ if question:
 
     with st.chat_message("assistant"):
         try:
-            with st.status("Searching evidence and preparing an answer...", expanded=False) as status:
+            with st.spinner("Searching the knowledge base..."):
                 result = pipeline.ask(
                     question,
                     chat_history=st.session_state["messages"][:-1],
                 )
-                status.update(
-                    label="Grounded answer ready",
-                    state="complete",
-                    expanded=False,
-                )
             st.markdown(result["answer"])
-            if result["rewritten_query"] != question:
-                st.caption(f"Search query: {result['rewritten_query']}")
-            display_sources(result["sources"])
             st.session_state["messages"].append(
                 {
                     "role": "assistant",
                     "content": result["answer"],
-                    "rewritten_query": (
-                        result["rewritten_query"]
-                        if result["rewritten_query"] != question
-                        else ""
-                    ),
-                    "sources": result["sources"],
                 }
             )
         except Exception as error:

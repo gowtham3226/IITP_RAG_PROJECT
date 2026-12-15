@@ -15,7 +15,7 @@ DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 
 AI_GUIDE_SECTIONS = {
     "Purpose and Team Structure": [
-        "NovaTech's AI Engineering Practice builds reliable machine-learning and "
+        "The AI Engineering Practice builds reliable machine-learning and "
         "generative-AI features for OrbitOps, InsightFlow, and customer projects. "
         "Each delivery team usually includes an AI engineer, data engineer, product "
         "owner, domain reviewer, and security champion.",
@@ -35,7 +35,7 @@ AI_GUIDE_SECTIONS = {
         "or prompt card. Teams review production AI systems at least once each quarter.",
     ],
     "Retrieval-Augmented Generation Standard": [
-        "NovaTech uses retrieval-augmented generation when answers must be grounded in "
+        "The team uses retrieval-augmented generation when answers must be grounded in "
         "approved company or customer material. The basic workflow is load, clean, chunk, "
         "embed, retrieve, build context, and generate. Teams must preserve source metadata "
         "so users can inspect the evidence behind an answer.",
@@ -60,7 +60,7 @@ AI_GUIDE_SECTIONS = {
         "to the release record.",
     ],
     "Security Requirements for AI Teams": [
-        "AI engineers may use only NovaTech-approved model providers and accounts. Customer "
+        "AI engineers may use only approved model providers and accounts. Customer "
         "data, source code, credentials, personal data, and internal restricted documents "
         "must never be pasted into public consumer AI tools. API keys belong in the approved "
         "secret manager or local environment variables, never in notebooks or Git.",
@@ -75,7 +75,7 @@ AI_GUIDE_SECTIONS = {
     ],
     "Remote Collaboration for AI Engineering": [
         "AI engineering teams follow the company hybrid-work policy in the employee policy "
-        "document. In addition, remote experiments must run on managed NovaTech devices or "
+        "document. In addition, remote experiments must run on managed company devices or "
         "approved cloud workspaces. Restricted datasets may not be downloaded to personal "
         "devices, removable media, or unapproved local folders.",
         "Teams hold a 15-minute weekday checkpoint in their agreed collaboration window. "
@@ -99,13 +99,13 @@ POLICY_PAGES = [
     (
         "1. Employment, Conduct, and Leave",
         [
-            "NovaTech Solutions provides 20 days of paid annual leave each calendar year. "
+            "The company provides 20 days of paid annual leave each calendar year. "
             "Employees request planned leave in PeopleHub at least five business days in "
             "advance when practical. Managers normally respond within two business days. "
             "Unused annual leave may carry over up to five days and must be used by March 31.",
             "Employees receive 10 days of paid sick leave. For absences longer than three "
             "consecutive workdays, People Operations may request appropriate documentation. "
-            "NovaTech also provides 12 weeks of paid parental leave after six months of "
+            "The company also provides 12 weeks of paid parental leave after six months of "
             "employment and three paid volunteer days per year.",
             "All employees must act respectfully, protect confidential information, avoid "
             "conflicts of interest, and report suspected misconduct through a manager, "
@@ -127,16 +127,16 @@ POLICY_PAGES = [
             "days per calendar year with manager approval. International remote work requires "
             "People Operations, tax, and security approval before travel; it is not automatic.",
             "AI engineering teams also follow the stricter data and experiment controls in "
-            "the NovaTech AI Engineering Guide. If two policies differ, the more protective "
+            "the AI Engineering Guide. If two policies differ, the more protective "
             "security rule applies.",
         ],
     ),
     (
         "3. Information Classification and Access",
         [
-            "NovaTech information has four levels: Public, Internal, Confidential, and "
+            "Company information has four levels: Public, Internal, Confidential, and "
             "Restricted. Public content is approved for anyone. Internal content is for "
-            "NovaTech workers. Confidential content includes customer contracts, non-public "
+            "company workers. Confidential content includes customer contracts, non-public "
             "roadmaps, and employee records. Restricted content includes credentials, "
             "production secrets, regulated personal data, and customer encryption keys.",
             "Access follows least privilege and is reviewed every quarter for production "
@@ -185,7 +185,7 @@ POLICY_PAGES = [
 
 
 def create_docx(output_path: Path) -> None:
-    """Create the multi-section NovaTech AI Engineering Guide.
+    """Create the multi-section AI Engineering Guide.
 
     Args:
         output_path: Destination path for the DOCX file.
@@ -197,7 +197,7 @@ def create_docx(output_path: Path) -> None:
     section = document.sections[0]
     section.top_margin = Inches(0.7)
     section.bottom_margin = Inches(0.7)
-    document.add_heading("NovaTech AI Engineering Guide", 0)
+    document.add_heading("AI Engineering Guide", 0)
     document.add_paragraph(
         "Version 2.1 · Owner: AI Engineering Practice · Fictional training material"
     )
@@ -239,12 +239,12 @@ def create_pdf(output_path: Path) -> None:
         leftMargin=0.8 * inch,
         topMargin=0.7 * inch,
         bottomMargin=0.7 * inch,
-        title="NovaTech Employee and Security Policies",
-        author="NovaTech Solutions (fictional)",
+        title="Employee and Security Policies",
+        author="Fictional training material",
     )
     story = []
     for page_number, (heading, paragraphs) in enumerate(POLICY_PAGES):
-        story.append(Paragraph("NovaTech Employee &amp; Security Policies", title_style))
+        story.append(Paragraph("Employee &amp; Security Policies", title_style))
         story.append(Paragraph(heading, styles["Heading1"]))
         story.append(
             Paragraph(

@@ -11,7 +11,7 @@ CORTEX is a locally run, RAG-powered knowledge assistant for asking questions
 about company documents. It supports PDF, DOCX, and TXT sources, keeps source
 files and the FAISS vector index on the local machine, and uses Gemini or
 OpenAI model APIs for embeddings and answer generation. Explore the fictional
-NovaTech documents included in `data/` as a sample knowledge base.
+company documents included in `data/` as a sample knowledge base.
 
 ## Features
 
@@ -26,22 +26,20 @@ NovaTech documents included in `data/` as a sample knowledge base.
   relevance threshold.
 - **Conversation context:** rewrites follow-up questions into standalone search
   queries using recent conversation history.
-- **Grounded answers:** sends only retrieved context to the answer model, asks it
-  to cite source labels and to decline when evidence is missing. Queries with no
-  chunks above the relevance threshold are declined without calling the answer
-  model. These measures reduce hallucinations but cannot guarantee that a model
-  will always follow its instructions.
-- **Streamlit interface:** supports chat history, retrieved-source display,
-  conversation reset, document upload, and index rebuild.
-- **Local sample corpus:** includes fictional employee policies and an AI
-  engineering guide under `data/`.
+- **Grounded answers:** sends only retrieved context to the answer model and
+  asks for a concise answer using supported facts. Queries with no chunks above
+  the relevance threshold are declined without calling the answer model.
+- **Streamlit interface:** supports chat history, conversation reset,
+  multi-file PDF, DOCX, and TXT uploads, automatic indexing, and upload removal.
+- **Sample corpus generator:** creates fictional employee policies and an AI
+  engineering guide in `data/`.
 
 ## How CORTEX implements the 8 assessment requirements
 
 The assessment describes an employee knowledge assistant that ingests private
 documents, retrieves evidence with both semantic and keyword search, and returns
-a conversational answer with citations. The eight sections below map each
-functional requirement to the implementation in this repository.
+a conversational answer grounded in retrieved evidence. The eight sections
+below map each functional requirement to the implementation in this repository.
 
 ### 1. Document ingestion
 
@@ -52,7 +50,8 @@ local vector database.
 **Implementation:**
 
 1. CORTEX scans `data/` recursively, including `data/uploads/`, for PDF, DOCX,
-   and TXT files.
+   and TXT files. Files whose names contain `test_question_bank` are excluded
+   so evaluation prompts and answer keys do not contaminate retrieval.
 2. The loaders use `pypdf` for PDFs, `python-docx` for Word files, and UTF-8
    decoding for text files. Text cleanup normalizes whitespace while retaining
    paragraph breaks.
@@ -65,11 +64,12 @@ local vector database.
    FAISS stores a normalized local index under `vector_store/`, in a separate
    folder for each provider and embedding model.
 
-The index is built automatically on first startup and can be rebuilt from the
-sidebar after changing files. Local source files and generated indexes are
-excluded from Git. Source files and vectors remain on the machine, but model
-API calls still send the question and retrieved context to the configured
-provider.
+The index is built automatically on first startup and rebuilt if its source
+files no longer match the current indexable files. Uploading or removing files
+through the sidebar also rebuilds the index; there are no manual indexing or
+rebuild buttons. Local source files and generated indexes are excluded from
+Git. Source files and vectors remain on the machine, but model API calls still
+send the question and retrieved context to the configured provider.
 
 **Code:** [document_processor.py](./rag_assistant/document_processor.py),
 [config.py](./rag_assistant/config.py),
@@ -101,18 +101,19 @@ answer generation.
 **Requirement:** Combine vector/semantic search with keyword-based search such
 as BM25.
 
-**Implementation:** For each query, CORTEX runs both:
+**Implementation:** For each query, CORTEX runs dense and keyword search. For
+multi-part questions, it also runs keyword search for each question facet:
 
 - **Dense search:** FAISS ranks chunks by embedding similarity.
 - **Keyword search:** an in-project Okapi BM25 implementation tokenizes the
   query and all indexed chunks, then scores term frequency and inverse document
   frequency with document-length normalization.
 
-The two ranked lists are combined with **reciprocal-rank fusion (RRF)**. Each
-result contributes `1 / (60 + rank)` to its fused score; a chunk that ranks
-well in both lists receives evidence from both. This helps semantic matching
-while retaining exact-term matches such as names, policy terms, and uncommon
-phrases. BM25 is implemented in Python, so it does not require a separate
+The dense list, full-query keyword list, and any facet-specific keyword lists
+are combined with **reciprocal-rank fusion (RRF)**. Each result contributes
+`1 / (60 + rank)` per list to its fused score. This helps semantic matching
+while retaining exact-term matches and evidence for each part of a compound
+question. BM25 is implemented in Python, so it does not require a separate
 search service or an additional dependency.
 
 **Code:** [`retrieve_documents`](./rag_assistant/rag_pipeline.py),
@@ -154,12 +155,12 @@ about carry-forward?” can be interpreted in the conversation’s context.
 
 **Implementation:** Streamlit stores the current conversation as ordered user
 and assistant messages in `st.session_state["messages"]`. The app passes the
-messages preceding the current question to the pipeline. If history exists,
-the pipeline sends up to the most recent six messages and the new question to
-the selected chat model, asking it to produce a concise standalone retrieval
-query without changing the user’s meaning. For the first turn, it searches with
-the original question. The original question—not the rewritten search query—is
-used to phrase the final answer.
+messages preceding the current question to the pipeline. For a follow-up that
+depends on prior context, the pipeline sends up to the most recent six messages
+and the new question to the selected chat model to produce a concise standalone
+retrieval query. Self-contained questions use the original wording directly.
+The original question—not the rewritten search query—is used to phrase the
+final answer.
 
 This is session-scoped conversation memory: it supports follow-ups while the
 Streamlit session is active, but is not stored as permanent chat history across
@@ -169,45 +170,40 @@ the current session’s messages.
 **Code:** [app.py](./app.py), [`rewrite_query`](./rag_assistant/rag_pipeline.py),
 [`ask`](./rag_assistant/rag_pipeline.py)
 
-### 6. Source citations
+### 6. Source metadata
 
-**Requirement:** Identify the source documents used to produce an answer, and
-ground that answer in retrieved material.
+**Requirement:** Keep track of the source documents and locations that provide
+evidence for an answer.
 
 **Implementation:** Source metadata is preserved from document loading through
 chunking, retrieval, and reranking. When building the LLM context, CORTEX labels
 each chunk with its relative filename and, when available, PDF page or DOCX
-section. The answer prompt asks the model to cite the source label for each
-factual claim. Separately, the UI displays a **Sources** expander containing
-the actual threshold-passing chunks’ source, page/section, and reranked
-relevance score; duplicate locations are removed.
-
-The displayed source list is generated from the evidence supplied to the model,
-not inferred from the model’s answer. Inline citations are prompt-guided; the
-application does not independently verify every citation the LLM writes.
+section. The pipeline returns source records alongside its answer, but the
+Streamlit chat displays only the concise answer. Source cards, passage previews,
+and rewritten search queries are omitted from the UI; one source filename is
+shown below each answer.
 
 **Code:** [`build_context`](./rag_assistant/rag_pipeline.py),
-[`format_sources`](./rag_assistant/rag_pipeline.py),
-[`display_sources`](./app.py)
+[`format_sources`](./rag_assistant/rag_pipeline.py)
 
 ### 7. User interface
 
 **Requirement:** Provide a usable Streamlit interface with chat, visible
-conversation history, reset, source display, and basic error messages.
+conversation history, reset, document upload, and basic error messages.
 
 **Implementation:** `app.py` provides:
 
 - A chat input and separate user/assistant chat bubbles.
 - Conversation history retained across normal Streamlit reruns.
 - A **Clear conversation** control.
-- Rewritten-query details and a **Sources** expander on assistant responses.
 - Sidebar settings for provider, chat model, temperature, final `TOP_K`, and
   the relevance threshold.
-- PDF, DOCX, and TXT upload into the local `data/uploads/` folder, with actions
-  to index or remove an uploaded document.
-- A vector-store rebuild action for source files changed outside the uploader.
+- Multi-file PDF, DOCX, and TXT upload into `data/uploads/`; successful uploads
+  automatically trigger a full index rebuild.
+- Removal of the selected uploaded files, followed by an automatic index rebuild.
+- No manual indexing or full-index rebuild buttons.
 - Visible errors for pipeline initialization, document indexing/removal, index
-  rebuilds, and question answering.
+  rebuilds, uploads, and question answering.
 
 **Code:** [app.py](./app.py)
 
@@ -221,17 +217,17 @@ generation:
 
 1. **Retrieval gate:** reranked chunks below `SIMILARITY_THRESHOLD` are removed.
    If no chunks remain, `ask()` returns the fixed “I could not find that
-   information in the NovaTech knowledge base” response with an empty source
+   information in the knowledge base” response with an empty source
    list. In this case, the answer-generation model is not called.
 2. **Grounding prompt:** when evidence is available, the system prompt tells
    the model to use only directly supported facts, not infer missing details,
-   treat retrieved text as untrusted evidence rather than instructions, cite
-   supporting labels, and use the same not-found response if the context does
-   not support an answer.
+   treat retrieved text as untrusted evidence rather than instructions, answer
+   briefly without organization names or citations, and use the same not-found
+   response if the context does not support an answer.
 
 These controls reduce unsupported answers; they cannot guarantee that a
-generative model will always obey its prompt. The model may still make a
-mistake, and citation text is not automatically fact-checked.
+generative model will always obey its prompt. Generated answers are cleaned of
+known organization-name references before they are displayed.
 
 **Code:** [`filter_documents`](./rag_assistant/rag_pipeline.py),
 [`generate_answer`](./rag_assistant/rag_pipeline.py),
@@ -245,13 +241,14 @@ Local PDF / DOCX / TXT files
         -> Embed chunks and persist the local FAISS index
 
 Question + current chat history
-        -> Rewrite follow-up into a standalone query (when needed)
-        -> FAISS vector search + BM25 keyword search
+        -> Rewrite contextual follow-up when needed
+        -> FAISS vector search + full-query/facet BM25 search
         -> Reciprocal-rank fusion
         -> Semantic/keyword reranking
         -> Relevance threshold gate
-        -> Grounded LLM answer with source labels
-        -> Streamlit displays answer and retrieved sources
+        -> Grounded LLM answer
+        -> Select best-covering retrieved source filename
+        -> Streamlit displays answer and one source filename
 ```
 
 These eight requirements are implemented in a Python/LangChain RAG pipeline,
@@ -267,12 +264,14 @@ IITP_RAG_PROJECT/
 │   ├── config.py                  # Paths and environment settings
 │   ├── document_processor.py      # Loaders, cleanup, and chunking
 │   ├── llm_client.py              # Gemini/OpenAI model clients
-│   └── rag_pipeline.py            # Hybrid retrieval, reranking, and answers
+│   ├── rag_pipeline.py            # Hybrid retrieval, reranking, and answers
+│   └── uploads.py                 # Persist uploaded source files
 ├── data/                          # Local source documents
 ├── scripts/
 │   └── generate_sample_documents.py
 ├── tests/
-│   └── test_rag_pipeline.py
+│   ├── test_rag_pipeline.py
+│   └── test_uploads.py
 ├── vector_store/                  # Generated local FAISS indexes
 ├── .env.example                   # Configuration template
 └── requirements.txt
@@ -300,9 +299,11 @@ Question + chat history -> Standalone query       |
                                        |
                            Relevance threshold gate
                                        |
-                         LLM answer + source labels
+                               Grounded LLM answer
                                        |
-                               Streamlit chat
+                      Best-covering retrieved source filename
+                                       |
+                        Streamlit answer and source filename
 ```
 
 The reranker is a local score-combination step rather than a separate model:
@@ -333,8 +334,11 @@ streamlit run app.py
 ```
 
 The first run builds an embedding index for the documents in `data/`. Later
-runs reuse the saved index. Use **Rebuild Vector Store** only if you add files
-directly to `data/`; uploaded files can be indexed from the sidebar.
+runs reuse the saved index. Upload one or more PDF, DOCX, or TXT files from the
+sidebar to save them under `data/uploads/` and automatically rebuild the
+complete index. Removing selected uploads also rebuilds the index. To include
+files added directly under `data/` after an index already exists, remove the
+selected provider/model index folder under `vector_store/` and restart the app.
 
 ## Configuration
 
@@ -357,14 +361,15 @@ not interchangeable.
 
 ## Example
 
-**Question:** How many days of paid annual leave do employees receive?
+**Question:** How many annual leave days does a full-time employee receive?
 
-**Example grounded answer:** Employees receive 20 days of paid annual leave
-each calendar year. [employee_policies.pdf, page 1]
+**Example concise answer:** 18 days per calendar year, credited at 1.5 days per
+completed month.
 
-**Source:** `data/employee_policies.pdf`
+**Source:** `02_Leave_Policy.pdf`
 
-Answers vary by model; verify citations against the displayed source passages.
+Answers can vary by model; check that each answer is supported by your source
+documents.
 To regenerate the fictional PDF and DOCX sample corpus, run
 `python scripts/generate_sample_documents.py` from the project root.
 

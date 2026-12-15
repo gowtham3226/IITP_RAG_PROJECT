@@ -20,7 +20,7 @@ def discover_documents(data_dir: Path) -> list[Path]:
         data_dir: Folder that contains the source documents.
 
     Returns:
-        A sorted list of TXT, DOCX, and PDF file paths.
+        A sorted list of indexable TXT, DOCX, and PDF file paths.
     """
     #data_dir = Path(data_dir)
     if not data_dir.exists():
@@ -29,6 +29,8 @@ def discover_documents(data_dir: Path) -> list[Path]:
         path
         for path in data_dir.rglob("*")
         if path.is_file() and path.suffix.lower() in SUPPORTED_EXTENSIONS
+        and "test_question_bank"
+        not in re.sub(r"[^a-z0-9]+", "_", path.stem.lower()).strip("_")
     )
 
 
