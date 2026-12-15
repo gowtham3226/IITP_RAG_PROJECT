@@ -289,6 +289,7 @@ IITP_RAG_PROJECT/
 │   └── generate_sample_documents.py
 ├── tests/
 │   ├── test_rag_pipeline.py
+│   ├── test_rag_regressions.py
 │   └── test_uploads.py
 ├── vector_store/                  # Generated local FAISS indexes
 ├── .env.example                   # Configuration template
