@@ -1,9 +1,16 @@
 """Streamlit interface for the CORTEX knowledge assistant."""
 
+import logging
 from pathlib import Path
 from typing import Any
 
 import streamlit as st
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+)
+logger = logging.getLogger(__name__)
 
 from rag_assistant import config
 from rag_assistant.document_processor import discover_documents
@@ -289,6 +296,7 @@ if question:
                 }
             )
         except Exception as error:
+            logger.exception("CORTEX question processing failed")
             show_error(
                 "CORTEX could not answer this question.",
                 "Check your provider API key and network connection, then try again. "
