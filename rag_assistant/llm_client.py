@@ -85,13 +85,19 @@ def create_chat_model(
             max_tokens=ANSWER_MAX_OUTPUT_TOKENS,
         )
     if provider == "gemini":
-        return ChatGoogleGenerativeAI(
-            model=model_name,
-            temperature=temperature,
-            google_api_key=api_key,
-            retries=0,
-            max_output_tokens=ANSWER_MAX_OUTPUT_TOKENS,
-        )
+        model_options = {
+            "model": model_name,
+            "temperature": temperature,
+            "google_api_key": api_key,
+            "retries": 0,
+            "max_output_tokens": ANSWER_MAX_OUTPUT_TOKENS,
+        }
+        # Gemini 2.5 allocates part of the output budget to internal thinking.
+        # Disable that budget for this short, evidence-grounded QA workflow so
+        # the visible answer has the configured token allowance.
+        if model_name.startswith("gemini-2.5"):
+            model_options["thinking_budget"] = 0
+        return ChatGoogleGenerativeAI(**model_options)
     raise ValueError("Provider must be 'openai' or 'gemini'.")
 
 
