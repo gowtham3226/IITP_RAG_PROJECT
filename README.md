@@ -28,7 +28,15 @@ company documents included in `data/` as a sample knowledge base.
   queries using recent conversation history.
 - **Grounded answers:** sends only retrieved context to the answer model and
   asks for a concise answer using supported facts. Queries with no chunks above
-  the relevance threshold are declined without calling the answer model.
+  the relevance threshold are declined without calling the answer model. A
+  second model pass checks whether answer claims are supported by retrieved
+  evidence; unsupported or malformed verification results fail closed.
+- **Retrieval transparency:** displays the rewritten search query and retrieved
+  source previews, including filename, page/section where available, and
+  reranking relevance score.
+- **Terminal observability:** logs index loading/building, incoming questions,
+  query rewriting, retrieved chunks and scores, threshold filtering, context
+  sent to the LLM, answer generation, verification outcome, and processing errors.
 - **Streamlit interface:** supports chat history, conversation reset,
   multi-file PDF, DOCX, and TXT uploads, automatic indexing, and upload removal.
 - **Sample corpus generator:** creates fictional employee policies and an AI
@@ -178,10 +186,11 @@ evidence for an answer.
 **Implementation:** Source metadata is preserved from document loading through
 chunking, retrieval, and reranking. When building the LLM context, CORTEX labels
 each chunk with its relative filename and, when available, PDF page or DOCX
-section. The pipeline returns source records alongside its answer, but the
-Streamlit chat displays only the concise answer. Source cards, passage previews,
-and rewritten search queries are omitted from the UI; one source filename is
-shown below each answer.
+section. The pipeline returns source records alongside its answer. The Streamlit chat
+shows the concise answer and a **View retrieved sources** expander containing
+the search query, deduplicated source filename, page/section where available,
+a bounded passage preview, and reranking relevance score. The answer also
+includes the selected primary source filename when verification passes.
 
 **Code:** [`build_context`](./rag_assistant/rag_pipeline.py),
 [`format_sources`](./rag_assistant/rag_pipeline.py)
@@ -204,6 +213,9 @@ conversation history, reset, document upload, and basic error messages.
 - No manual indexing or full-index rebuild buttons.
 - Visible errors for pipeline initialization, document indexing/removal, index
   rebuilds, uploads, and question answering.
+- Terminal logs for each RAG stage, including source filenames, page/section
+  metadata, relevance scores, context size, verification result, and full
+  exception details for question-processing failures.
 
 **Code:** [app.py](./app.py)
 
@@ -222,12 +234,17 @@ generation:
 2. **Grounding prompt:** when evidence is available, the system prompt tells
    the model to use only directly supported facts, not infer missing details,
    treat retrieved text as untrusted evidence rather than instructions, answer
-   briefly without organization names or citations, and use the same not-found
-   response if the context does not support an answer.
+   briefly without source labels, and use the not-found response if the context
+   does not support an answer.
+3. **Second-pass verification:** a separate model invocation receives the
+   question, retrieved context, and draft answer. It must return strict JSON
+   indicating whether the answer is supported. If verification fails or the
+   response cannot be parsed, CORTEX replaces the draft with a warning rather
+   than presenting it as verified.
 
 These controls reduce unsupported answers; they cannot guarantee that a
-generative model will always obey its prompt. Generated answers are cleaned of
-known organization-name references before they are displayed.
+generative model or verifier will always be correct. Generated answers are
+cleaned of known organization-name references before they are displayed.
 
 **Code:** [`filter_documents`](./rag_assistant/rag_pipeline.py),
 [`generate_answer`](./rag_assistant/rag_pipeline.py),
@@ -247,8 +264,9 @@ Question + current chat history
         -> Semantic/keyword reranking
         -> Relevance threshold gate
         -> Grounded LLM answer
+        -> Second-pass evidence verification
         -> Select best-covering retrieved source filename
-        -> Streamlit displays answer and one source filename
+        -> Streamlit displays answer and retrieved source previews
 ```
 
 These eight requirements are implemented in a Python/LangChain RAG pipeline,
@@ -334,7 +352,10 @@ streamlit run app.py
 ```
 
 The first run builds an embedding index for the documents in `data/`. Later
-runs reuse the saved index. Upload one or more PDF, DOCX, or TXT files from the
+runs reuse the saved index. The terminal displays index status and, for each
+question, the retrieval, filtering, context, generation, and verification
+stages. Retrieved source names and reranking scores are logged so you can
+inspect which evidence was selected. Upload one or more PDF, DOCX, or TXT files from the
 sidebar to save them under `data/uploads/` and automatically rebuild the
 complete index. Removing selected uploads also rebuilds the index. To include
 files added directly under `data/` after an index already exists, remove the
@@ -366,7 +387,9 @@ not interchangeable.
 **Example concise answer:** 18 days per calendar year, credited at 1.5 days per
 completed month.
 
-**Source:** `02_Leave_Policy.pdf`
+**Evidence:** `02_Leave_Policy.pdf` and `07_Company_FAQ.txt` contain the
+annual-leave policy details. The app displays the actual retrieved sources for
+each question; the primary source filename can vary with retrieval ranking.
 
 Answers can vary by model; check that each answer is supported by your source
 documents.
