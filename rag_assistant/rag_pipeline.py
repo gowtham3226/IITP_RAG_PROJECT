@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import logging
 import math
 import re
 import shutil
@@ -15,6 +16,9 @@ from langchain_core.messages import HumanMessage, SystemMessage
 
 from . import config
 from .document_processor import chunk_documents, discover_documents, load_documents
+logger = logging.getLogger(__name__)
+
+
 from .llm_client import (
     create_chat_model,
     create_embeddings,
@@ -117,7 +121,9 @@ class RAGPipeline:
         Returns:
             The number of chunks added to the new index.
         """
+        logger.info("RAG index build started | data_dir=%s", config.DATA_DIR)
         documents = load_documents(config.DATA_DIR)
+        logger.info("RAG index documents loaded | documents=%d", len(documents))
         chunks = chunk_documents(
             documents,
             config.CHUNK_SIZE,
@@ -137,6 +143,11 @@ class RAGPipeline:
         store_path.mkdir(parents=True, exist_ok=True)
         self.vector_store.save_local(str(store_path))
         self._write_source_manifest()
+        logger.info(
+            "RAG index build completed | chunks=%d | index_path=%s",
+            len(chunks),
+            store_path,
+        )
         return len(chunks)
 
     def load_or_build_vector_store(self) -> str:
@@ -149,6 +160,7 @@ class RAGPipeline:
         index_file = store_path / "index.faiss"
         metadata_file = store_path / "index.pkl"
         if not index_file.exists() or not metadata_file.exists():
+            logger.info("RAG index missing; building a new FAISS index")
             chunk_count = self.build_vector_store()
             return f"Built a new vector store with {chunk_count} chunks."
 
@@ -177,6 +189,11 @@ class RAGPipeline:
         if indexed_manifest != current_manifest:
             chunk_count = self.build_vector_store()
             return f"Rebuilt the vector store with {chunk_count} chunks."
+        logger.info(
+            "RAG index loaded | chunks=%d | index_path=%s",
+            len(self.documents),
+            store_path,
+        )
         return "Loaded the existing vector store."
 
     def get_index_summary(self) -> dict[str, Any]:
@@ -280,6 +297,7 @@ class RAGPipeline:
         """
         if self.vector_store is None or not self.documents:
             raise RuntimeError("Load or build the vector store before searching.")
+        logger.info("RETRIEVAL START | query=%r | indexed_chunks=%d", query, len(self.documents))
         query_tokens = self._tokenize(query)
         if not query_tokens:
             return []
@@ -342,7 +360,9 @@ class RAGPipeline:
             fusion_scores,
         )
         if not facet_documents:
-            return reranked[: self.top_k]
+            results = reranked[: self.top_k]
+            self._log_retrieval_results(results)
+            return results
 
         ranked_by_key = {
             self._document_key(document): (document, score)
@@ -374,7 +394,24 @@ class RAGPipeline:
                 selected_keys.add(key)
             if len(selected) >= self.top_k:
                 break
-        return selected[: self.top_k]
+        results = selected[: self.top_k]
+        self._log_retrieval_results(results)
+        return results
+
+    @staticmethod
+    def _log_retrieval_results(results: list[tuple[Document, float]]) -> None:
+        """Write concise source and score details for each retrieved chunk."""
+        logger.info("RETRIEVAL COMPLETE | retrieved_chunks=%d", len(results))
+        for rank, (document, score) in enumerate(results, start=1):
+            metadata = document.metadata
+            logger.info(
+                "RETRIEVED #%d | source=%s | page=%s | section=%s | score=%.3f",
+                rank,
+                metadata.get("source", "unknown"),
+                metadata.get("page", "-"),
+                metadata.get("section", "-"),
+                float(score),
+            )
 
     @staticmethod
     def _tokenize(text: str) -> list[str]:
@@ -727,12 +764,22 @@ class RAGPipeline:
         """
         if not question.strip():
             raise ValueError("Please enter a non-empty question.")
+        logger.info("QUESTION RECEIVED | question=%r", question.strip())
         history = chat_history or []
         rewritten_query = self.rewrite_query(question.strip(), history)
+        if rewritten_query != question.strip():
+            logger.info("QUERY REWRITTEN | query=%r", rewritten_query)
         retrieved = self.retrieve_documents(rewritten_query)
         filtered = self.filter_documents(retrieved)
+        logger.info(
+            "RETRIEVAL FILTER | before=%d | after=%d | threshold=%.3f",
+            len(retrieved),
+            len(filtered),
+            self.similarity_threshold,
+        )
 
         if not filtered:
+            logger.warning("NO SUPPORTING DOCUMENTS | query=%r", rewritten_query)
             return {
                 "answer": (
                     "I could not find that information in the knowledge base."
@@ -747,12 +794,21 @@ class RAGPipeline:
             key=lambda result: result[0].metadata["source"] != best_source,
         )
         context = self.build_context(context_results)
+        logger.info(
+            "CONTEXT READY | chunks_sent_to_llm=%d | characters=%d | primary_source=%s",
+            len(context_results),
+            len(context),
+            best_source,
+        )
+        logger.info("LLM GENERATION START | provider=%s | model=%s", self.provider, self.model_name)
         answer = self.generate_answer(question.strip(), context)
+        logger.info("LLM GENERATION COMPLETE | answer_characters=%d", len(answer))
         verified = True
         # Normal pipeline instances always have a chat model and run this check.
         # The guard also supports lightweight test doubles and custom adapters.
         if hasattr(self, "chat_model"):
             verified = self.verify_answer(question.strip(), context, answer)
+        logger.info("ANSWER VERIFICATION | result=%s", "PASSED" if verified else "FAILED")
         if not verified:
             answer = (
                 "I could not verify a fully supported answer in the retrieved "
@@ -761,6 +817,7 @@ class RAGPipeline:
         sources = self.format_sources(filtered)
         if sources and verified:
             answer = f"{answer}\n\nSource: {Path(best_source).name}"
+        logger.info("QUESTION COMPLETE | sources=%d | verified=%s", len(sources), verified)
         return {
             "answer": answer,
             "rewritten_query": rewritten_query,
