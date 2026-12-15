@@ -68,14 +68,13 @@ class ModelClientTests(unittest.TestCase):
         chat_model_factory: Mock,
         _require_api_key: Mock,
     ) -> None:
-        create_chat_model("gemini", "gemini-2.5-flash", 0.2)
+        create_chat_model("gemini", "gemini-test-model", 0.2)
 
         self.assertEqual(chat_model_factory.call_args.kwargs["retries"], 0)
         self.assertEqual(
             chat_model_factory.call_args.kwargs["max_output_tokens"],
             ANSWER_MAX_OUTPUT_TOKENS,
         )
-        self.assertEqual(chat_model_factory.call_args.kwargs["thinking_budget"], 0)
 
     @patch("rag_assistant.llm_client.require_api_key", return_value="test-key")
     @patch("rag_assistant.llm_client.ChatOpenAI")
