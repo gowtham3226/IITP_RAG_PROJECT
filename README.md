@@ -329,9 +329,8 @@ The reranker is a local score-combination step rather than a separate model:
 it considers normalized vector similarity, BM25 strength, fused rank, and the
 fraction of query terms found in each candidate chunk.
 
-## Setup on Windows
-
 Python 3.10 or newer is recommended.
+## Setup on Windows
 
 ```powershell
 cd C:\path\to\IITP_RAG_PROJECT
@@ -339,6 +338,16 @@ py -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
 Copy-Item .env.example .env
+```
+
+## Setup on Mac OS
+
+```bash
+cd /path/to/IITP_RAG_PROJECT
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+cp .env.example .env
 ```
 
 Set `GEMINI_API_KEY` in `.env`, or set `LLM_PROVIDER=openai` and configure
@@ -391,6 +400,8 @@ completed month.
 **Evidence:** `02_Leave_Policy.pdf` and `07_Company_FAQ.txt` contain the
 annual-leave policy details. The app displays the actual retrieved sources for
 each question; the primary source filename can vary with retrieval ranking.
+
+**Use cases:** Refer to `test_reference.docx` for the expected input and output details of specific use cases.
 
 Answers can vary by model; check that each answer is supported by your source
 documents.
