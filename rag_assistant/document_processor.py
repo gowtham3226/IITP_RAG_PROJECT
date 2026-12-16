@@ -20,15 +20,17 @@ def discover_documents(data_dir: Path) -> list[Path]:
         data_dir: Folder that contains the source documents.
 
     Returns:
-        A sorted list of TXT, DOCX, and PDF file paths.
+        A sorted list of indexable TXT, DOCX, and PDF file paths.
     """
     #data_dir = Path(data_dir)
     if not data_dir.exists():
         raise FileNotFoundError(f"Data directory does not exist: {data_dir}")
     return sorted(
         path
-        for path in data_dir.iterdir()
+        for path in data_dir.rglob("*")
         if path.is_file() and path.suffix.lower() in SUPPORTED_EXTENSIONS
+        and "test_question_bank"
+        not in re.sub(r"[^a-z0-9]+", "_", path.stem.lower()).strip("_")
     )
 
 
@@ -169,7 +171,10 @@ def load_documents(data_dir: Path) -> list[Document]:
 
     documents: list[Document] = []
     for file_path in file_paths:
-        documents.extend(loaders[file_path.suffix.lower()](file_path))
+        loaded_documents = loaders[file_path.suffix.lower()](file_path)
+        for document in loaded_documents:
+            document.metadata["source"] = file_path.relative_to(data_dir).as_posix()
+        documents.extend(loaded_documents)
     if not documents:
         raise ValueError("The source files were found, but no readable text was extracted.")
     return documents

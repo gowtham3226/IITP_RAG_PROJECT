@@ -1,0 +1,48 @@
+CORTEX RAG TEST QUESTION BANK — NEXORA TECHNOLOGIES Evaluation guide |
+Keep this file outside the indexed folder during blind testing
+
+Direct retrieval 1. How many annual leave days does a full-time employee
+receive? Expected: 18 days yearly, credited at 1.5 per completed month..
+What is the annual leave carry-forward limit? Expected: 5 days, used by
+31 March.. What is the sick leave entitlement? Expected: 8 paid days;
+certificate required for more than 2 consecutive working days.. What is
+the minimum password length? Expected: 14 characters.. What is the
+domestic hotel limit? Expected: INR 4,500 per night excluding taxes.
+
+Cross-document retrieval 6. I need leave and then business travel. What
+approvals and deadlines apply? Expected: HR portal request and manager
+approval for leave; manager approval before domestic travel booking;
+expense report within 10 calendar days after trip.. My laptop was stolen
+while travelling. What should I do? Expected: Report to IT Help Desk
+within 1 hour; suspected security incident to security@nexora.example
+immediately.
+
+Conversational memory 8. Ask: What is the annual leave carry-forward
+limit? Then: By when must I use those days? Expected: By 31 March.. Ask:
+What is the domestic hotel limit? Then: What about international hotels?
+Expected: USD 150 per night excluding taxes.. Ask: How do I report
+phishing? Then: Should I delete the email first? Expected: Report
+immediately; do not delete before Security review.
+
+Hybrid search and terminology 11. What does MFA mean and where is it
+mandatory? Expected: Multi-factor authentication; email, VPN, cloud
+storage, and administrative tools.. Find the rule about unused vacation
+days rolling over. Expected: Maximum 5 annual leave days, use by 31
+March; sick and casual leave cannot carry forward.
+
+Hallucination handling 13. What is the CEO’s name and direct phone
+number? Expected: Not in supplied documents.. Which hospitals are in the
+insurance network? Expected: Not specified.. What is the exact VPN
+server address? Expected: Not specified.. What is the international meal
+reimbursement limit? Expected: Not specified; only domestic meal limit
+is provided.
+
+Reranking and multi-hop 17. An employee has 4 unused annual leave days
+and 3 sick leave days. Which carry forward? Expected: 4 annual leave
+days; sick leave cannot carry forward.. Can an employee book a domestic
+flight tomorrow? Expected: Normal booking window is 7 days; exceptions
+require written explanation and manager approval.
+
+Scoring rubric Score each response out of 10: correctness 0–2; relevant
+source retrieved 0–2; source filename cited 0–2; follow-up context
+preserved 0–2; abstention when information is missing 0–2.
