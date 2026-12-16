@@ -367,7 +367,7 @@ selected provider/model index folder under `vector_store/` and restart the app.
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `LLM_PROVIDER` | `gemini` | Select `gemini` or `openai`. |
-| `GEMINI_MODEL` | `gemini-2.5-flash` | Gemini chat model. |
+| `GEMINI_MODEL` | `gemini-3.5-flash-lite` | Gemini chat model. |
 | `OPENAI_MODEL` | `gpt-4.1-mini` | OpenAI chat model. |
 | `GEMINI_EMBEDDING_MODEL` | `models/gemini-embedding-001` | Gemini embedding model. |
 | `OPENAI_EMBEDDING_MODEL` | `text-embedding-3-small` | OpenAI embedding model. |

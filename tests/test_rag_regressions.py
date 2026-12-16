@@ -20,7 +20,7 @@ class RAGRegressionTests(unittest.TestCase):
         chat_model_factory: Mock,
         _require_api_key: Mock,
     ) -> None:
-        create_chat_model("gemini", "gemini-2.5-flash", 0.0)
+        create_chat_model("gemini", "gemini-3.5-flash-lite", 0.0)
 
         options = chat_model_factory.call_args.kwargs
         self.assertEqual(options["max_output_tokens"], ANSWER_MAX_OUTPUT_TOKENS)
